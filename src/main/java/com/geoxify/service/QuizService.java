@@ -34,6 +34,18 @@ public class QuizService {
     public Quiz generateQuiz(StudyMaterial m, String difficulty, int numQuestions) throws Exception {
         String prompt = PromptBuilder.buildQuizGenerationPrompt(m.getTopic(), m.getRawContent(), difficulty, numQuestions);
         String raw = apiClient.sendRequest(prompt);
+
+        // 1. Intercept API errors before parsing
+        if (raw.contains("\"code\": 503") || raw.contains("Error: 503") || raw.contains("UNAVAILABLE")) {
+            throw new IllegalStateException("The AI model is currently busy. Please try again in a few moments.");
+        }
+
+        // Catch other non-JSON API errors your client might return
+        if (!raw.trim().startsWith("{") && !raw.trim().startsWith("[")) {
+            throw new IllegalStateException("Unexpected API response: " + raw);
+        }
+
+
         ArrayList<QuizQuestion> questions = ResponseParser.parseQuiz(raw);
 
         if (questions == null || questions.isEmpty()) {

@@ -1,17 +1,14 @@
 package com.geoxify;
 
-import com.geoxify.api.ApiClient;
+import com.geoxify.client.ServerClient;
 import com.geoxify.model.Quiz;
+import com.geoxify.model.QuizQuestion;
 import com.geoxify.model.QuizResult;
 import com.geoxify.model.StudyMaterial;
 import com.geoxify.model.StudySession;
 import com.geoxify.model.User;
-import com.geoxify.service.ProgressService;
-import com.geoxify.service.QuizService;
-import com.geoxify.service.StudyService;
-import com.geoxify.storage.SessionStorage;
-import com.geoxify.storage.UserStorage;
 import com.geoxify.util.ConsoleSpinner;
+import com.geoxify.util.ConsoleUtil;
 import com.geoxify.util.DateTimeUtil;
 
 import java.io.BufferedWriter;
@@ -19,39 +16,30 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Scanner;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 public class Main {
+    private static User currentUser = null;
+
     public static void main(String[] args) {
         Scanner scanner = new Scanner(System.in);
-
-        // Initialize dependencies
-        UserStorage userStorage = new UserStorage();
-        SessionStorage sessionStorage = new SessionStorage();
-        ApiClient apiClient = new ApiClient();
-
-        StudyService studyService = new StudyService(apiClient, sessionStorage);
-        QuizService quizService = new QuizService(apiClient, sessionStorage);
-        ProgressService progressService = new ProgressService(sessionStorage, userStorage);
+        ServerClient serverClient = new ServerClient();
 
         System.out.println("========================================");
         System.out.println("  Welcome to Aino - AI Study Assistant  ");
         System.out.println("========================================");
 
-        // Authentication Flow
         System.out.print("Enter username: ");
         String username = scanner.nextLine().trim();
 
-        User currentUser;
-        if (userStorage.exists(username)) {
-            currentUser = userStorage.load(username);
+        try {
+            currentUser = serverClient.login(username);
             System.out.println("\nWelcome back, " + currentUser.getUsername() + "!");
             System.out.println("Total Sessions Completed: " + currentUser.getTotalSessions());
 
-            // Calculate and display strongest topic
             if (!currentUser.getTopicScores().isEmpty()) {
                 String bestTopic = "";
                 int highest = -1;
@@ -63,83 +51,72 @@ public class Main {
                 }
                 System.out.println("Strongest Topic: " + bestTopic + " (Best Score: " + highest + "%)");
             }
-        } else {
-            currentUser = new User(username, DateTimeUtil.getCurrentTimestamp(), 0, new HashMap<>());
-            userStorage.save(currentUser);
-            System.out.println("\nNew user registered. Welcome, " + username + "!");
+        } catch (Exception e) {
+            System.out.println("Failed to connect to Aino Server. Ensure the server is running.");
+            return;
         }
 
-        // Main CLI Loop
         while (true) {
             System.out.println("\n--- Main Menu ---");
             System.out.println("[1] Explain a topic");
             System.out.println("[2] Summarise notes");
             System.out.println("[3] Take a quiz");
             System.out.println("[4] View session history");
-            System.out.println("[5] View progress report");
+            System.out.println("[5] View progress chart");
             System.out.println("[6] Exit");
-            System.out.print("Choose an option: ");
 
-            String choice = scanner.nextLine().trim();
+            // Loop until they actually type something, ignoring accidental blank 'Enters'
+            String choice = "";
+            while (choice.isEmpty()) {
+                System.out.print("Choose an option: ");
+                choice = scanner.nextLine().trim();
+            }
 
             if (choice.equals("6")) {
                 System.out.println("Exiting Aino. Goodbye!");
                 break;
             } else if (choice.equals("5")) {
-                progressService.printProgressReport(username);
-                progressService.printAsciiBarChart(username);
+                printProgressChart(currentUser);
             } else if (choice.equals("4")) {
-                ArrayList<StudySession> history = sessionStorage.loadAll(username);
-                if (history.isEmpty()) {
-                    System.out.println("No session history found.");
-                } else {
-                    System.out.println("\n--- Session History ---");
-                    for (StudySession session : history) {
-                        System.out.println("Date: " + session.getTimestamp() + " | Topic: " + session.getTopic());
-                        if (session.getResult() != null) {
-                            System.out.println("Quiz Score: " + session.getResult().getScore() + "/" + session.getResult().getTotalQuestions());
-                        } else {
-                            System.out.println("Summary:\n" + session.getSummary());
+                try {
+                    ArrayList<StudySession> history = serverClient.getHistory(username);
+                    if (history.isEmpty()) {
+                        System.out.println("No session history found.");
+                    } else {
+                        System.out.println("\n--- Session History ---");
+                        for (StudySession session : history) {
+                            System.out.println("Date: " + session.getTimestamp() + " | Topic: " + session.getTopic());
+                            if (session.getResult() != null) {
+                                System.out.println("Quiz Score: " + session.getResult().getScore() + "/" + session.getResult().getTotalQuestions());
+                            } else {
+                                System.out.println("Summary:\n" + session.getSummary());
+                            }
+                            System.out.println("----------------------------------------");
                         }
-                        System.out.println("----------------------------------------");
                     }
+                } catch (Exception e) {
+                    System.out.println("Failed to fetch history: " + e.getMessage());
                 }
             } else if (choice.equals("1") || choice.equals("2") || choice.equals("3")) {
                 System.out.print("Enter topic: ");
                 String topic = scanner.nextLine().trim();
 
-                if (topic.isEmpty()) {
-                    System.out.println("Topic cannot be empty.");
-                    continue;
-                }
+                if (topic.isEmpty()) continue;
 
-                // Multi-line input handling to prevent buffer overflow on paste
                 System.out.println("Enter notes/content (Type 'END' on a new line to finish): ");
                 StringBuilder notesBuilder = new StringBuilder();
                 while (true) {
                     String line = scanner.nextLine();
-                    if (line.trim().equalsIgnoreCase("END")) {
-                        break;
-                    }
+                    if (line.trim().equalsIgnoreCase("END")) break;
                     notesBuilder.append(line).append("\n");
                 }
                 String notes = notesBuilder.toString().trim();
 
-                // Guard clause for empty notes
-                if (notes.isEmpty()) {
-                    System.out.println("Notes cannot be empty.");
-                    continue;
-                }
+                if (notes.isEmpty()) continue;
 
-                StudyMaterial material = new StudyMaterial(
-                        UUID.randomUUID().toString(),
-                        topic,
-                        notes,
-                        DateTimeUtil.getCurrentTimestamp()
-                );
+                StudyMaterial material = new StudyMaterial(UUID.randomUUID().toString(), topic, notes, DateTimeUtil.getCurrentTimestamp());
 
                 if (choice.equals("3")) {
-                    // --- QUIZ PATH ---
                     System.out.print("Difficulty (E=Easy, M=Medium, H=Hard): ");
                     String diffInput = scanner.nextLine().trim().toUpperCase();
                     String difficulty = diffInput.startsWith("H") ? "Hard" : diffInput.startsWith("M") ? "Medium" : "Easy";
@@ -148,125 +125,161 @@ public class Main {
                     String numInput = scanner.nextLine().trim();
                     int numQuestions = 5;
                     if (!numInput.isEmpty()) {
-                        try {
-                            numQuestions = Integer.parseInt(numInput);
-                        } catch (NumberFormatException e) {
-                            System.out.println("Invalid number, defaulting to 5.");
-                        }
+                        try { numQuestions = Integer.parseInt(numInput); } catch (Exception ignored) {}
                     }
 
                     ConsoleSpinner spinner = new ConsoleSpinner();
                     spinner.start();
 
                     try {
-                        Quiz quiz = quizService.generateQuiz(material, difficulty, numQuestions);
+                        Quiz quiz = serverClient.requestQuizAsync(material, difficulty, numQuestions).join();
                         stopSpinner(spinner);
 
-                        if (quiz != null && quiz.getQuestions() != null && !quiz.getQuestions().isEmpty()) {
-                            QuizResult result = quizService.conductQuiz(quiz, scanner);
+                        // Clear out any "Enters" pressed while it was thinking
+                        clearInputBuffer();
 
-                            // Save session
-                            StudySession session = new StudySession(
-                                    UUID.randomUUID().toString(),
-                                    topic,
-                                    DateTimeUtil.getCurrentTimestamp(),
-                                    "Quiz taken on " + topic + " (" + difficulty + ")",
-                                    result
-                            );
-                            sessionStorage.save(session, username);
+                        QuizResult result = conductQuizLocal(quiz, scanner);
+                        StudySession session = new StudySession(UUID.randomUUID().toString(), topic, DateTimeUtil.getCurrentTimestamp(), "Quiz taken", result);
 
-                            // Update user profile stats
-                            int pct = (int)((result.getScore() * 100.0) / result.getTotalQuestions());
-                            int best = currentUser.getTopicScores().getOrDefault(topic, 0);
-                            if (pct > best) {
-                                currentUser.getTopicScores().put(topic, pct);
-                            }
-                            currentUser.setTotalSessions(currentUser.getTotalSessions() + 1);
-                            userStorage.save(currentUser);
-
-                            // Print summary
-                            System.out.println("\n=== Quiz Complete ===");
-                            System.out.println("Score: " + result.getScore() + " / " + result.getTotalQuestions() + " (" + pct + "%)");
-                        }
+                        serverClient.submitQuizSession(session, username);
+                        currentUser = serverClient.login(username); // Reload stats dynamically
                     } catch (Exception e) {
                         stopSpinner(spinner);
-                        System.out.println("Failed to generate quiz: " + e.getMessage());
+                        Throwable cause = e.getCause() != null ? e.getCause() : e;
+                        System.out.println("\nFailed to generate quiz: " + cause.getMessage());
                     }
 
                 } else {
-                    // --- EXPLAIN / SUMMARISE PATH ---
                     ConsoleSpinner spinner = new ConsoleSpinner();
                     spinner.start();
 
-                    String result = null;
                     try {
-                        if (choice.equals("1")) {
-                            result = studyService.explainTopic(material, username);
-                        } else {
-                            result = studyService.summariseMaterial(material, username);
-                        }
-                    } finally {
+                        CompletableFuture<String> future = choice.equals("1")
+                                ? serverClient.requestExplanationAsync(material, username)
+                                : serverClient.requestSummaryAsync(material, username);
+
+                        String result = future.join();
                         stopSpinner(spinner);
-                    }
 
-                    if (result != null) {
                         System.out.println("\n--- AI Response ---");
-                        System.out.println(result);
+                        ConsoleUtil.printTypewriter(result);
 
-                        // Update user profile stats for non-quiz sessions
-                        currentUser.setTotalSessions(currentUser.getTotalSessions() + 1);
-                        userStorage.save(currentUser);
+                        // Clear out any "Enters" pressed while the Typewriter was printing
+                        clearInputBuffer();
 
-                        // Optional: Export to file
-                        System.out.print("\nExport to file? (Y/N): ");
-                        String exportChoice = scanner.nextLine().trim().toUpperCase();
-                        if (exportChoice.equals("Y")) {
+                        // Force the user to type exactly Y or N (ignores empty enters)
+                        String exportChoice = "";
+                        while (!exportChoice.equalsIgnoreCase("Y") && !exportChoice.equalsIgnoreCase("N")) {
+                            System.out.print("\nExport to file? (Y/N): ");
+                            exportChoice = scanner.nextLine().trim();
+                        }
+
+                        if (exportChoice.equalsIgnoreCase("Y")) {
                             exportSessionToFile(topic, result);
                         }
-                    } else {
-                        System.out.println("Failed to get a response from the AI.");
+                    } catch (Exception e) {
+                        stopSpinner(spinner);
+                        Throwable cause = e.getCause() != null ? e.getCause() : e;
+                        System.out.println("\nError: " + cause.getMessage());
                     }
                 }
-            } else {
-                System.out.println("Invalid choice. Please try again.");
             }
         }
-
         scanner.close();
     }
 
-    /**
-     * Helper method to safely stop the spinner and wait for its thread to die,
-     * ensuring the console line is cleared before the next print statement.
-     */
+    private static QuizResult conductQuizLocal(Quiz quiz, Scanner scanner) {
+        int score = 0;
+        int totalQuestions = quiz.getQuestions().size();
+        int[] userAnswers = new int[totalQuestions];
+        String[] labels = {"A", "B", "C", "D"};
+
+        System.out.println("\n=== Starting Quiz: " + quiz.getTopic() + " ===");
+
+        for (int i = 0; i < totalQuestions; i++) {
+            QuizQuestion q = quiz.getQuestions().get(i);
+            System.out.println("\nQuestion " + (i + 1) + " of " + totalQuestions + ":\n" + q.getQuestionText());
+            for (int j = 0; j < q.getChoices().length; j++) {
+                System.out.println(" [" + labels[j] + "] " + q.getChoices()[j]);
+            }
+
+            int answerIndex = -1;
+            while (true) {
+                System.out.print("Your answer (A/B/C/D): ");
+                String answer = scanner.nextLine().trim().toUpperCase();
+
+                if (answer.length() == 1 && answer.charAt(0) >= 'A' && answer.charAt(0) <= 'D') {
+                    answerIndex = answer.charAt(0) - 'A';
+                    break;
+                }
+
+                // Only complain if they actually typed a wrong character, ignore accidental blanks
+                if (!answer.isEmpty()) {
+                    System.out.println("Invalid input. Please enter A, B, C, or D.");
+                }
+            }
+            userAnswers[i] = answerIndex;
+
+            if (answerIndex == q.getCorrectIndex()) {
+                System.out.println("✅ Correct!");
+                score++;
+            } else {
+                System.out.println("❌ Incorrect. The correct answer was [" + labels[q.getCorrectIndex()] + "].");
+            }
+            System.out.println("Explanation: " + q.getExplanation());
+        }
+
+        int pct = (int)((score * 100.0) / totalQuestions);
+        System.out.println("\n=== Quiz Complete ===");
+        System.out.println("Score: " + score + " / " + totalQuestions + " (" + pct + "%)");
+        return new QuizResult(score, totalQuestions, DateTimeUtil.getCurrentTimestamp(), userAnswers);
+    }
+
+    private static void printProgressChart(User user) {
+        if (user == null || user.getTopicScores().isEmpty()) {
+            System.out.println("No progress data available yet.");
+            return;
+        }
+        System.out.println("\n=== Best Scores by Topic (Chart) ===");
+        for (Map.Entry<String, Integer> entry : user.getTopicScores().entrySet()) {
+            int scorePct = entry.getValue();
+            int bars = scorePct / 5;
+            System.out.printf("%-20s | %s (%d%%)%n", entry.getKey(), "█".repeat(Math.max(0, bars)), scorePct);
+        }
+        System.out.println("====================================");
+    }
+
     private static void stopSpinner(ConsoleSpinner spinner) {
         spinner.stopSpinner();
-        try {
-            spinner.join();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        try { spinner.join(); } catch (InterruptedException ignored) {}
     }
 
     /**
-     * Exports the AI response to a text file in the exports/ directory.
+     * Drains the OS keyboard buffer.
+     * If the user was spamming 'Enter' while the AI was generating or typing,
+     * this throws those keystrokes in the trash so they don't break the menus.
      */
-    private static void exportSessionToFile(String topic, String content) {
-        new File("exports/").mkdirs();
-
-        // Sanitize topic and timestamp for safe file naming
-        String safeTopic = topic.replaceAll("[^a-zA-Z0-9-_\\.]", "_");
-        String safeTime = DateTimeUtil.getCurrentTimestamp().replace(":", "-").replace(" ", "_");
-        String filename = "exports/" + safeTopic + "_" + safeTime + ".txt";
-
-        try (BufferedWriter writer = new BufferedWriter(new FileWriter(filename))) {
-            writer.write("Topic: " + topic + "\n");
-            writer.write("Date: " + DateTimeUtil.getCurrentTimestamp() + "\n");
-            writer.write("----------------------------------------\n\n");
-            writer.write(content);
-            System.out.println("✅ Successfully exported to " + filename);
-        } catch (IOException e) {
-            System.out.println("❌ Failed to export file: " + e.getMessage());
+    private static void clearInputBuffer() {
+        try {
+            Thread.sleep(100); // Give the OS a tiny fraction of a second to log the keystrokes
+            while (System.in.available() > 0) {
+                System.in.read(); // Read and discard
+            }
+        } catch (Exception ignored) {
         }
+    }
+
+    private static void exportSessionToFile(String topic, String content) {
+        new Thread(() -> {
+            new File("exports/").mkdirs();
+            String filename = "exports/" + topic.replaceAll("[^a-zA-Z0-9-_\\.]", "_") + "_" +
+                    DateTimeUtil.getCurrentTimestamp().replace(":", "-").replace(" ", "_") + ".txt";
+            try (BufferedWriter writer = new BufferedWriter(new FileWriter(filename))) {
+                writer.write("Topic: " + topic + "\nDate: " + DateTimeUtil.getCurrentTimestamp() + "\n\n" + content);
+                System.out.println("\n✅ Background Export Complete: Saved to " + filename);
+            } catch (IOException e) {
+                System.out.println("\n❌ Background Export failed: " + e.getMessage());
+            }
+        }).start();
     }
 }
