@@ -11,20 +11,28 @@ public class PromptBuilder {
 
     /**
      * Builds a prompt to explain a topic based on provided notes.
+     * Forces the AI to synthesize a lesson rather than copy-pasting the input.
      */
     public static String buildExplainPrompt(String topic, String notes) {
-        return "You are an expert AI tutor. Explain the following topic concisely based on these notes. " +
-                "Respond ONLY with the explanation, no conversational filler.\n\n" +
-                "Topic: " + topic + "\nNotes: " + notes;
+        return "You are an expert AI tutor. Your task is to TEACH and EXPLAIN the topic: '" + topic + "'.\n" +
+                "I will provide you with some raw notes. DO NOT just copy and paste the notes back to me. " +
+                "Instead, synthesize these notes into a cohesive, easy-to-understand lesson. " +
+                "Connect the concepts together, provide context, and explain it as if you are talking to a student.\n\n" +
+                "FORMATTING RULES: Do NOT use Markdown formatting (no asterisks **, no underscores _, no hash symbols #). " +
+                "Use plain text only. Use ALL CAPS for emphasis or headings.\n\n" +
+                "Raw Notes to base your lesson on:\n" + notes;
     }
 
     /**
      * Builds a prompt to summarize study material for a StudySession.
+     * Forces the AI to extract key points rather than repeating the text.
      */
     public static String buildSummaryPrompt(String topic, String notes) {
-        return "You are an expert AI tutor. Provide a concise, highly informative summary of the following material. " +
-                "Extract the key concepts and bullet points. Respond ONLY with the summary text.\n\n" +
-                "Topic: " + topic + "\nNotes:\n" + notes;
+        return "You are an expert AI tutor. Provide a high-level, concise SUMMARY of the following topic: '" + topic + "'.\n" +
+                "DO NOT just repeat the notes. Extract the most critical concepts and present them as a brief overview.\n\n" +
+                "FORMATTING RULES: Do NOT use Markdown formatting (no asterisks **, no underscores _, no hash symbols #). " +
+                "Use plain text only. Use standard dashes (-) for bullet points and ALL CAPS for headings.\n\n" +
+                "Raw Notes to summarize:\n" + notes;
     }
 
     /**
@@ -40,6 +48,7 @@ public class PromptBuilder {
 
         // Strictly enforce JSON structure matching the com.geoxify.model.Quiz class
         prompt.append("CRITICAL INSTRUCTION: You must respond ONLY with a valid, raw JSON object. Do not include markdown formatting, code blocks (like ```json), or any conversational text. ");
+        prompt.append("Ensure all text fields (questionText, choices, explanation) contain plain text only, with NO Markdown formatting (no asterisks **).\n");
         prompt.append("The JSON must strictly adhere to this structure:\n");
         prompt.append("{\n");
         prompt.append("  \"quizId\": \"<generate_a_unique_uuid>\",\n");
